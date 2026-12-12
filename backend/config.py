@@ -47,6 +47,15 @@ class Settings(BaseSettings):
 
     # Infrastructure endpoints (wired in Steps 5 & 6)
     database_url: str = ""
+    db_pool_size: int = Field(default=10, ge=1, le=100)
+    db_max_overflow: int = Field(default=20, ge=0, le=200)
+    db_echo: bool = False
+    event_queue_maxsize: int = Field(default=5000, ge=100, le=100_000)
+    event_flush_interval_seconds: float = Field(default=1.0, gt=0.05, le=60.0)
+    retention_security_events_days: int = Field(default=90, ge=1, le=3650)
+    retention_traffic_metrics_days: int = Field(default=30, ge=1, le=3650)
+    retention_risk_history_days: int = Field(default=90, ge=1, le=3650)
+    retention_expired_blocks_grace_days: int = Field(default=30, ge=1, le=3650)
     redis_url: str = ""
     redis_timeout_seconds: float = Field(default=1.5, gt=0.05, le=30.0)
     redis_pool_max_connections: int = Field(default=50, ge=1, le=1000)

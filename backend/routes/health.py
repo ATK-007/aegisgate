@@ -48,11 +48,17 @@ async def readiness(request: Request) -> dict[str, Any]:
             redis_status = health_info["primary"].get("status", "unknown")
         elif health_info.get("backend") == "redis":
             redis_status = health_info.get("status", "unknown")
+    db_manager = getattr(request.app.state, "db_manager", None)
+    db_status = "not_configured"
+    if db_manager is not None:
+        db_health = await db_manager.health_check()
+        db_status = db_health.get("status", "unknown")
+
     checks = {
         "api": "ready" if is_ready else "starting",
         "rate_limit_store": store_status,
         "redis": redis_status,
-        "database": "not_configured_step6",
+        "database": db_status,
     }
     payload = HealthStatus(
         service=settings.app_name,

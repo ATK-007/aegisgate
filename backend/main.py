@@ -14,6 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.algorithms.base import AlgorithmType
 from backend.algorithms.engine import RateLimiterEngine
 from backend.config import Settings, get_settings
+from backend.database.event_writer import AsyncEventDispatcher
+from backend.database.session import DatabaseManager
 from backend.middleware.exceptions import register_exception_handlers
 from backend.middleware.rate_limit import RateLimitMiddleware
 from backend.middleware.security import (
@@ -40,6 +42,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup initialization and graceful shutdown."""
     settings: Settings = app.state.settings
     settings.validate_security_posture()
+    dispatcher: Optional[AsyncEventDispatcher] = getattr(app.state, "event_dispatcher", None)
+    if dispatcher is not None:
+        dispatcher.start()
     app.state.started_at = time.monotonic()
     app.state.is_ready = True
     logger.info(
@@ -50,6 +55,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         app.state.is_ready = False
+        if dispatcher is not None:
+            await dispatcher.stop()
+        db_manager: Optional[DatabaseManager] = getattr(app.state, "db_manager", None)
+        if db_manager is not None and getattr(app.state, "owns_db_manager", False):
+            await db_manager.dispose()
         redis_primary = getattr(app.state, "redis_store", None)
         if redis_primary is not None:
             await redis_primary.close()
@@ -115,6 +125,7 @@ def build_rate_limit_store(
 def create_app(
     custom_settings: Optional[Settings] = None,
     custom_rate_limit_store: Optional[RateLimitStore] = None,
+    custom_db_manager: Optional[DatabaseManager] = None,
 ) -> FastAPI:
     """Create and configure a modular FastAPI application instance."""
     settings = custom_settings or get_settings()
@@ -144,6 +155,28 @@ def create_app(
     app.state.rate_limit_store = rate_limit_store
     app.state.rate_limiter_engine = RateLimiterEngine(store=rate_limit_store)
     app.state.policy_registry = build_default_policy_registry(settings)
+
+    db_manager: Optional[DatabaseManager] = custom_db_manager
+    owns_db = False
+    if db_manager is None and settings.database_url:
+        db_manager = DatabaseManager(
+            database_url=settings.database_url,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            echo=settings.db_echo,
+        )
+        owns_db = True
+    app.state.db_manager = db_manager
+    app.state.owns_db_manager = owns_db
+    app.state.event_dispatcher = (
+        AsyncEventDispatcher(
+            db_manager=db_manager,
+            maxsize=settings.event_queue_maxsize,
+            flush_interval_seconds=settings.event_flush_interval_seconds,
+        )
+        if db_manager is not None
+        else None
+    )
 
     register_exception_handlers(app)
 

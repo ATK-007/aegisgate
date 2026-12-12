@@ -1,6 +1,6 @@
 # AegisGate – Project Status
 
-**Current Phase:** Phase 2 – Step 5 (Redis & Distributed Rate Limiting) Complete
+**Current Phase:** Phase 2 – Step 6 (PostgreSQL Database & Persistent Storage) Complete
 **Last Updated:** 2026-12-12
 
 ---
@@ -37,8 +37,15 @@
   - Added Redis Docker setup (`redis/redis.conf`, `docker-compose.redis.yml`) and documented Redis Cluster compatibility and fallback quota semantics in [docs/architecture.md](docs/architecture.md).
   - Verified with `ruff check` (0 errors), `mypy` (0 issues in 39 files), `pytest` (27/27 passed), and a 200-request concurrent 2-instance `FakeRedis` benchmark (50/50 allowed, 150/150 rejected = 100.0% accuracy in 263.42 ms; real Redis container run deferred until Docker/Redis is available).
 
+- [x] **Step 6 – PostgreSQL Database and Persistent Storage:**
+  - Implemented 13 normalized async SQLAlchemy 2.0 ORM models (`backend/database/models.py`) covering organizations, roles, users, API keys, rate-limit policies, policy versions, client profiles, risk score history, blocked clients, security events, traffic metrics, alert configs, and hash-chained audit logs (using PostgreSQL `UUID`/`JSONB` with portable SQLite compatibility).
+  - Implemented `DatabaseManager` (`backend/database/session.py`) with async connection pooling, transactional `session_scope()`, `SELECT 1` health check, and FastAPI `get_db_session()`.
+  - Built tenant-isolated repositories (`backend/repositories/db_repositories.py`) with whitelisted sorting, pagination, and date/severity filtering.
+  - Built non-blocking `AsyncEventDispatcher` (`backend/database/event_writer.py`) with bounded queue and background batch flushing, `cleanup_expired_records()` retention job (`backend/database/retention.py`), and production-guarded development seed utility (`backend/database/seed.py`).
+  - Configured Alembic async migrations (`alembic.ini`, `migrations/env.py`, `migrations/versions/0001_initial_schema.py`) and verified clean `upgrade head` / `downgrade base` / `upgrade head`.
+  - Verified with `ruff check` (0 errors), `mypy` (0 issues in 45 files), `pytest` (32/32 passed against `sqlite+aiosqlite`; live PostgreSQL server deferred until Docker/Postgres is available).
+
 ## Pending Roadmap
-- [ ] **Step 6:** PostgreSQL database, async SQLAlchemy models, Alembic migrations, tenant isolation.
 - [ ] **Step 7:** Authentication (JWT, Argon2id, API keys, RBAC) and client fingerprinting (`RELAXED`, `NORMAL`, `STRICT`).
 - [ ] **Step 8:** Intelligent rule-based threat detection and explainable risk scoring (0–100).
 - [ ] **Step 9:** Adaptive rate limiting, shadow mode, and policy simulation.
