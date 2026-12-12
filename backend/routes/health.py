@@ -1,0 +1,54 @@
+"""Liveness and readiness probe routes."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from fastapi import APIRouter, Request
+
+from backend.config import get_settings
+from backend.middleware.exceptions import _get_request_id
+from backend.schemas.common import HealthStatus, build_success_response
+
+router = APIRouter(tags=["Health"])
+
+
+@router.get("/health/live", summary="Liveness probe")
+async def liveness(request: Request) -> dict[str, Any]:
+    """Return process liveness status."""
+    settings = get_settings()
+    started_at: float = getattr(request.app.state, "started_at", time.monotonic())
+    uptime = round(max(0.0, time.monotonic() - started_at), 3)
+    payload = HealthStatus(
+        service=settings.app_name,
+        status="alive",
+        environment=settings.env,
+        version=settings.app_version,
+        uptime_seconds=uptime,
+        checks={"process": "ok"},
+    )
+    return build_success_response(_get_request_id(request), payload.model_dump())
+
+
+@router.get("/health/ready", summary="Readiness probe")
+async def readiness(request: Request) -> dict[str, Any]:
+    """Return service readiness across foundational components."""
+    settings = get_settings()
+    started_at: float = getattr(request.app.state, "started_at", time.monotonic())
+    uptime = round(max(0.0, time.monotonic() - started_at), 3)
+    is_ready: bool = getattr(request.app.state, "is_ready", True)
+    checks = {
+        "api": "ready" if is_ready else "starting",
+        "redis": "not_configured_step5",
+        "database": "not_configured_step6",
+    }
+    payload = HealthStatus(
+        service=settings.app_name,
+        status="ready" if is_ready else "not_ready",
+        environment=settings.env,
+        version=settings.app_version,
+        uptime_seconds=uptime,
+        checks=checks,
+    )
+    return build_success_response(_get_request_id(request), payload.model_dump())

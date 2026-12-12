@@ -1,1 +1,79 @@
-"""Environment-based configuration for AegisGate (implemented in Step 3)."""
+"""Environment-based configuration for AegisGate."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and optional .env file."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="AEGIS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Application
+    app_name: str = "AegisGate"
+    app_version: str = "0.1.0"
+    env: str = Field(default="development", pattern="^(development|test|staging|production)$")
+    debug: bool = False
+    log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
+    api_v1_prefix: str = "/api/v1"
+    host: str = "127.0.0.1"
+    port: int = Field(default=8000, ge=1, le=65535)
+
+    # Security & Request Guards
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://localhost:3000"]
+    )
+    trusted_proxies: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
+    max_request_body_bytes: int = Field(default=1_048_576, ge=1024, le=104_857_600)
+    request_timeout_seconds: float = Field(default=15.0, gt=0.1, le=300.0)
+
+    # Secrets (must be overridden in staging/production via environment variables)
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+    fingerprint_hmac_secret: str = ""
+    fingerprint_level: str = Field(default="NORMAL", pattern="^(RELAXED|NORMAL|STRICT)$")
+
+    # Infrastructure endpoints (wired in Steps 5 & 6)
+    database_url: str = ""
+    redis_url: str = ""
+
+    @field_validator("cors_origins", "trusted_proxies", mode="before")
+    @classmethod
+    def _split_csv_list(cls, value: object) -> list[str]:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        return []
+
+    def validate_security_posture(self) -> None:
+        """Validate staging/production secrets and CORS configuration."""
+        if self.env in {"staging", "production"}:
+            if not self.jwt_secret_key or len(self.jwt_secret_key) < 32:
+                raise ValueError(
+                    "AEGIS_JWT_SECRET_KEY must be at least 32 characters in staging/production."
+                )
+            if not self.fingerprint_hmac_secret or len(self.fingerprint_hmac_secret) < 32:
+                raise ValueError(
+                    "AEGIS_FINGERPRINT_HMAC_SECRET must be at least 32 chars in staging/prod."
+                )
+            if "*" in self.cors_origins:
+                raise ValueError("Wildcard CORS ('*') is disallowed in staging/production.")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()

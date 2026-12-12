@@ -1,6 +1,6 @@
 # AegisGate – Project Status
 
-**Current Phase:** Phase 1 – Step 2 (System Architecture & Project Scaffolding)
+**Current Phase:** Phase 1 – Step 3 (Backend Development) Complete
 **Last Updated:** 2026-12-12
 
 ---
@@ -16,8 +16,14 @@
   - Created dependency manifests (`requirements.txt`, `requirements-dev.txt`, `pyproject.toml`, `frontend/package.json`), `.env.example`, `.gitignore`, `LICENSE`, `README.md`, and monitoring/CI scaffold directories.
   - Initialized local Git repository on `main`.
 
+- [x] **Step 3 – Backend Development:**
+  - Implemented asynchronous FastAPI application factory (`backend/main.py`) with `lifespan` management, environment-based `Settings` (`backend/config.py`), and production secret/CORS validation.
+  - Added structured JSON logging with `request_id` correlation and secret/token redaction (`backend/monitoring/logging.py`).
+  - Implemented `RequestContextMiddleware`, `SecurityHeadersMiddleware`, `RequestTimeoutMiddleware` (`504`), `BodySizeLimitMiddleware` (`413`), configurable CORS, and centralized exception handlers (`backend/middleware/`).
+  - Implemented standardized `ApiResponse` / `ApiErrorResponse` envelopes (`backend/schemas/common.py`), health probes (`/health/live`, `/health/ready`), and foundational `/api/v1` demo endpoints (`/auth/register` with Argon2id, `/auth/login`, `/demo/data`, `/demo/search`, `/demo/heavy-compute`) backed by repository and service layers.
+  - Verified with `ruff check` (0 errors), `mypy` (0 issues in 26 files), `pytest` (12/12 unit tests passed), and live `uvicorn` HTTP probes.
+
 ## Pending Roadmap
-- [ ] **Step 3:** Foundational FastAPI backend, structured JSON logging, middleware, demo endpoints, and unit tests.
 - [ ] **Step 4:** Rate-limiting engine (Fixed Window, Sliding Window, Token Bucket, middleware/decorator/DI, stacked weighted policies).
 - [ ] **Step 5:** Redis distributed rate limiting (atomic Lua scripts, circuit breaker, bounded memory fallback).
 - [ ] **Step 6:** PostgreSQL database, async SQLAlchemy models, Alembic migrations, tenant isolation.
@@ -41,5 +47,5 @@
 3. **Hot-Path Decoupling:** Rate limiting executes in Redis (or bounded local fallback) while security events and audit logs flush asynchronously to PostgreSQL.
 
 ## Known Environment Notes & Open Issues
-- Local `python3` (3.9.6) and `git` (2.39.5) are installed.
+- Local `.venv` created on Python 3.9.6 with `pip` 26.0.1. `fakeredis[lua]` pinned to `2.23.5` for Python 3.9 compatibility (`2.26.2` uses Python 3.10+ `match` syntax), and `locust` moved to `requirements-perf.txt` to avoid premature `gevent` source builds.
 - `node`, `npm`, `docker`, `redis-server`, and `psql` were not detected in the default system `PATH` during Step 2 checks; they will need to be installed or added to `PATH` before frontend builds (Step 10) and container/integration runs (Steps 5, 6, 15).
