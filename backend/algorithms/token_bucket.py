@@ -30,6 +30,7 @@ class TokenBucketAlgorithm(BaseRateLimitAlgorithm):
         consume: bool = True,
         burst_capacity: Optional[int] = None,
         refill_rate: Optional[float] = None,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         effective_capacity = burst_capacity if burst_capacity is not None else quota
         effective_rate = (
@@ -42,6 +43,7 @@ class TokenBucketAlgorithm(BaseRateLimitAlgorithm):
             cost=cost,
             now=now,
             consume=consume,
+            is_sensitive=is_sensitive,
         )
 
     async def refund(

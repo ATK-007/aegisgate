@@ -30,6 +30,7 @@ class FixedWindowAlgorithm(BaseRateLimitAlgorithm):
         consume: bool = True,
         burst_capacity: Optional[int] = None,
         refill_rate: Optional[float] = None,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         return await self._store.evaluate_fixed_window(
             key=key,
@@ -38,6 +39,7 @@ class FixedWindowAlgorithm(BaseRateLimitAlgorithm):
             cost=cost,
             now=now,
             consume=consume,
+            is_sensitive=is_sensitive,
         )
 
     async def refund(

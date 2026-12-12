@@ -17,6 +17,7 @@ from backend.algorithms.engine import EngineEvaluationResult, RateLimiterEngine
 from backend.middleware.exceptions import _get_request_id
 from backend.policies.models import PolicyRegistry, RateLimitPolicy, RateLimitSubject
 from backend.schemas.common import build_error_response
+from backend.storage.base import StorageUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,11 @@ def _is_trusted_proxy(peer_ip: str, trusted_proxies: list[str]) -> bool:
     return False
 
 
-def extract_rate_limit_subject(request: Request, trusted_proxies: list[str]) -> RateLimitSubject:
+def extract_rate_limit_subject(
+    request: Request,
+    trusted_proxies: list[str],
+    sensitive_prefixes: Optional[list[str]] = None,
+) -> RateLimitSubject:
     """Extract normalized RateLimitSubject safely without trusting spoofed headers."""
     peer_ip = request.client.host if request.client else "127.0.0.1"
     client_ip = peer_ip
@@ -77,6 +82,7 @@ def extract_rate_limit_subject(request: Request, trusted_proxies: list[str]) -> 
         api_key_id = hashlib.sha256(raw_api_key.encode("utf-8")).hexdigest()[:16]
 
     client_hash = hashlib.sha256(normalized_ip.encode("utf-8")).hexdigest()[:16]
+    is_sensitive = any(request.url.path.startswith(prefix) for prefix in (sensitive_prefixes or []))
     return RateLimitSubject(
         client_id=client_hash,
         path=request.url.path,
@@ -84,6 +90,7 @@ def extract_rate_limit_subject(request: Request, trusted_proxies: list[str]) -> 
         tenant_id=tenant_id,
         user_id=user_id,
         api_key_id=api_key_id,
+        is_sensitive=is_sensitive,
     )
 
 
@@ -121,18 +128,32 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         trusted_proxies = settings.trusted_proxies if settings is not None else ["127.0.0.1", "::1"]
-        subject = extract_rate_limit_subject(request, trusted_proxies)
+        sensitive_prefixes = settings.sensitive_path_prefixes if settings is not None else []
+        subject = extract_rate_limit_subject(request, trusted_proxies, sensitive_prefixes)
         request.state.rate_limit_subject = subject
 
         policies = registry.resolve(subject)
         charged_keys: set[str] = getattr(request.state, "rate_limit_charged_keys", set())
         request.state.rate_limit_charged_keys = charged_keys
 
-        result = await engine.evaluate_policies(
-            policies=policies,
-            subject=subject,
-            charged_keys=charged_keys,
-        )
+        try:
+            result = await engine.evaluate_policies(
+                policies=policies,
+                subject=subject,
+                charged_keys=charged_keys,
+            )
+        except StorageUnavailableError as exc:
+            request_id = _get_request_id(request)
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content=build_error_response(
+                    request_id=request_id,
+                    code="STORAGE_UNAVAILABLE",
+                    message=str(exc),
+                    details={"retry_after": exc.retry_after},
+                ),
+                headers={"Retry-After": str(exc.retry_after), "X-Request-ID": request_id},
+            )
 
         if not result.allowed:
             request_id = _get_request_id(request)

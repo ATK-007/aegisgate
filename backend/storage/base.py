@@ -1,10 +1,27 @@
-"""Storage abstraction for AegisGate rate-limiting backends."""
+"""Storage abstraction and failure policies for AegisGate rate-limiting backends."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Optional
+
+
+class FailurePolicy(str, Enum):
+    """Behavior when distributed Redis storage is unavailable."""
+
+    FAIL_OPEN = "fail_open"
+    FAIL_CLOSED = "fail_closed"
+    LOCAL_FALLBACK = "local_fallback"
+
+
+class StorageUnavailableError(Exception):
+    """Raised when rate-limit storage fails and policy requires fail-closed rejection."""
+
+    def __init__(self, message: str, retry_after: int = 5) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -17,10 +34,11 @@ class StoreOutcome:
     reset_after: float
     retry_after: float
     receipt_id: Optional[str] = None
+    degraded: bool = False
 
 
 class RateLimitStore(ABC):
-    """Abstract storage backend supporting Redis and bounded in-memory stores."""
+    """Abstract storage backend supporting Redis, resilient fallback, and memory stores."""
 
     @abstractmethod
     async def evaluate_fixed_window(
@@ -31,6 +49,7 @@ class RateLimitStore(ABC):
         cost: int,
         now: float,
         consume: bool = True,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         """Evaluate (and optionally consume) quota using a fixed time window."""
 
@@ -53,6 +72,7 @@ class RateLimitStore(ABC):
         cost: int,
         now: float,
         consume: bool = True,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         """Evaluate (and optionally consume) quota using a sliding timestamp log."""
 
@@ -73,6 +93,7 @@ class RateLimitStore(ABC):
         cost: int,
         now: float,
         consume: bool = True,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         """Evaluate (and optionally consume) tokens from a token bucket."""
 

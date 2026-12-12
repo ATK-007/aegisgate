@@ -43,8 +43,9 @@ def rate_limit_dependency(
             return None
 
         trusted = settings.trusted_proxies if settings is not None else ["127.0.0.1", "::1"]
+        sensitive_prefixes = settings.sensitive_path_prefixes if settings is not None else []
         subject = getattr(request.state, "rate_limit_subject", None) or (
-            extract_rate_limit_subject(request, trusted)
+            extract_rate_limit_subject(request, trusted, sensitive_prefixes)
         )
         pid = policy_id or f"dep_{request.url.path}"
         pname = policy_name or f"Dependency limit for {request.url.path}"

@@ -36,6 +36,8 @@ class EngineEvaluationResult:
         }
         if not self.allowed:
             headers["Retry-After"] = str(max(1, int(math.ceil(d.retry_after))))
+        if d.degraded:
+            headers["X-AegisGate-Storage-Mode"] = "degraded"
         return headers
 
 
@@ -107,6 +109,7 @@ class RateLimiterEngine:
                 consume=False,
                 burst_capacity=policy.burst_capacity,
                 refill_rate=policy.refill_rate,
+                is_sensitive=subject.is_sensitive,
             )
             decision = RateLimitDecision(
                 allowed=outcome.allowed,
@@ -119,6 +122,7 @@ class RateLimiterEngine:
                 retry_after=outcome.retry_after,
                 cost=cost,
                 storage_key=storage_key,
+                degraded=outcome.degraded,
             )
             dry_decisions.append(decision)
             if not outcome.allowed:
@@ -145,6 +149,7 @@ class RateLimiterEngine:
                 consume=True,
                 burst_capacity=policy.burst_capacity,
                 refill_rate=policy.refill_rate,
+                is_sensitive=subject.is_sensitive,
             )
             decision = RateLimitDecision(
                 allowed=outcome.allowed,
@@ -158,6 +163,7 @@ class RateLimiterEngine:
                 cost=cost,
                 storage_key=storage_key,
                 receipt_id=outcome.receipt_id,
+                degraded=outcome.degraded,
             )
             if not outcome.allowed:
                 await self._rollback_committed(committed, eval_now)

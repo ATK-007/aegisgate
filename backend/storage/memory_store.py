@@ -90,6 +90,7 @@ class MemoryRateLimitStore(RateLimitStore):
         cost: int,
         now: float,
         consume: bool = True,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         with self._lock:
             window_id = int(now // window_seconds)
@@ -151,6 +152,7 @@ class MemoryRateLimitStore(RateLimitStore):
         cost: int,
         now: float,
         consume: bool = True,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         with self._lock:
             cutoff = now - window_seconds
@@ -233,6 +235,7 @@ class MemoryRateLimitStore(RateLimitStore):
         cost: int,
         now: float,
         consume: bool = True,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         with self._lock:
             entry = self._entries.get(key)

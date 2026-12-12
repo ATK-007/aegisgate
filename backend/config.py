@@ -48,6 +48,26 @@ class Settings(BaseSettings):
     # Infrastructure endpoints (wired in Steps 5 & 6)
     database_url: str = ""
     redis_url: str = ""
+    redis_timeout_seconds: float = Field(default=1.5, gt=0.05, le=30.0)
+    redis_pool_max_connections: int = Field(default=50, ge=1, le=1000)
+    redis_circuit_breaker_threshold: int = Field(default=5, ge=1, le=100)
+    redis_circuit_breaker_recovery_seconds: float = Field(default=30.0, gt=0.1, le=600.0)
+    failure_policy: str = Field(
+        default="local_fallback",
+        pattern="^(fail_open|fail_closed|local_fallback)$",
+    )
+    sensitive_failure_policy: str = Field(
+        default="fail_closed",
+        pattern="^(fail_open|fail_closed|local_fallback)$",
+    )
+    sensitive_path_prefixes: list[str] = Field(
+        default_factory=lambda: [
+            "/api/v1/auth",
+            "/api/v1/api-keys",
+            "/api/v1/policies",
+            "/api/v1/clients",
+        ]
+    )
 
     # Rate Limiting (Step 4)
     rate_limit_enabled: bool = True
@@ -68,7 +88,9 @@ class Settings(BaseSettings):
         ]
     )
 
-    @field_validator("cors_origins", "trusted_proxies", "exempt_paths", mode="before")
+    @field_validator(
+        "cors_origins", "trusted_proxies", "exempt_paths", "sensitive_path_prefixes", mode="before"
+    )
     @classmethod
     def _split_csv_list(cls, value: object) -> list[str]:
         if isinstance(value, str):

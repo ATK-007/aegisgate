@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from backend.monitoring.logging import request_id_ctx
 from backend.schemas.common import build_error_response
+from backend.storage.base import StorageUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,22 @@ def _get_request_id(request: Request) -> str:
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI application."""
+
+    @app.exception_handler(StorageUnavailableError)
+    async def handle_storage_unavailable(
+        request: Request, exc: StorageUnavailableError
+    ) -> JSONResponse:
+        request_id = _get_request_id(request)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=build_error_response(
+                request_id=request_id,
+                code="STORAGE_UNAVAILABLE",
+                message=str(exc),
+                details={"retry_after": exc.retry_after},
+            ),
+            headers={"Retry-After": str(exc.retry_after), "X-Request-ID": request_id},
+        )
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

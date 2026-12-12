@@ -32,6 +32,7 @@ class RateLimitSubject:
     tenant_id: str = "default"
     user_id: Optional[str] = None
     api_key_id: Optional[str] = None
+    is_sensitive: bool = False
 
 
 class RateLimitPolicy(BaseModel):

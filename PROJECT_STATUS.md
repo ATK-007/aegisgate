@@ -1,6 +1,6 @@
 # AegisGate – Project Status
 
-**Current Phase:** Phase 2 – Step 4 (Advanced Rate-Limiting Engine) Complete
+**Current Phase:** Phase 2 – Step 5 (Redis & Distributed Rate Limiting) Complete
 **Last Updated:** 2026-12-12
 
 ---
@@ -31,8 +31,13 @@
   - Wired all three FastAPI integration methods: global `RateLimitMiddleware` (`backend/middleware/rate_limit.py`), `@rate_limit` decorator (`backend/policies/decorators.py`), and `rate_limit_dependency` DI (`backend/policies/dependencies.py`).
   - Verified with `ruff check` (0 errors), `mypy` (0 issues in 37 files), and `pytest` (23/23 tests passed).
 
+- [x] **Step 5 – Redis and Distributed Rate Limiting:**
+  - Implemented `RedisRateLimitStore` (`backend/storage/redis_store.py`) with async connection pooling, configurable timeouts, Redis server `TIME` inside single-key Cluster-safe Lua scripts for Fixed Window, Sliding Window Log, and Token Bucket (+ refund scripts and automatic `EXPIRE`).
+  - Implemented `CircuitBreaker` and `ResilientRateLimitStore` (`backend/storage/resilient_store.py`) with `CLOSED -> OPEN -> HALF_OPEN -> CLOSED` auto-recovery and configurable `local_fallback`, `fail_open`, and `fail_closed` policies (defaulting sensitive paths to `fail_closed` -> `503 STORAGE_UNAVAILABLE`).
+  - Added Redis Docker setup (`redis/redis.conf`, `docker-compose.redis.yml`) and documented Redis Cluster compatibility and fallback quota semantics in [docs/architecture.md](docs/architecture.md).
+  - Verified with `ruff check` (0 errors), `mypy` (0 issues in 39 files), `pytest` (27/27 passed), and a 200-request concurrent 2-instance `FakeRedis` benchmark (50/50 allowed, 150/150 rejected = 100.0% accuracy in 263.42 ms; real Redis container run deferred until Docker/Redis is available).
+
 ## Pending Roadmap
-- [ ] **Step 5:** Redis distributed rate limiting (atomic Lua scripts, circuit breaker, bounded memory fallback).
 - [ ] **Step 6:** PostgreSQL database, async SQLAlchemy models, Alembic migrations, tenant isolation.
 - [ ] **Step 7:** Authentication (JWT, Argon2id, API keys, RBAC) and client fingerprinting (`RELAXED`, `NORMAL`, `STRICT`).
 - [ ] **Step 8:** Intelligent rule-based threat detection and explainable risk scoring (0–100).

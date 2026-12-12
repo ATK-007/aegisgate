@@ -27,7 +27,10 @@ from backend.policies.models import PolicyRegistry, PolicyScope, RateLimitPolicy
 from backend.repositories.demo_repository import DemoCatalogRepository, DemoUserRepository
 from backend.routes.demo import router as demo_router
 from backend.routes.health import router as health_router
+from backend.storage.base import FailurePolicy, RateLimitStore
 from backend.storage.memory_store import MemoryRateLimitStore
+from backend.storage.redis_store import RedisRateLimitStore
+from backend.storage.resilient_store import CircuitBreaker, ResilientRateLimitStore
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         app.state.is_ready = False
+        redis_primary = getattr(app.state, "redis_store", None)
+        if redis_primary is not None:
+            await redis_primary.close()
         logger.info("AegisGate backend shutting down")
 
 
@@ -79,7 +85,37 @@ def build_default_policy_registry(settings: Settings) -> PolicyRegistry:
     return registry
 
 
-def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
+def build_rate_limit_store(
+    settings: Settings,
+) -> tuple[RateLimitStore, Optional[RedisRateLimitStore]]:
+    """Build distributed Redis+Resilient store when redis_url is set, else Memory store."""
+    fallback = MemoryRateLimitStore(max_keys=settings.memory_fallback_max_keys)
+    if not settings.redis_url:
+        return fallback, None
+
+    redis_store = RedisRateLimitStore(
+        redis_url=settings.redis_url,
+        timeout_seconds=settings.redis_timeout_seconds,
+        max_connections=settings.redis_pool_max_connections,
+    )
+    breaker = CircuitBreaker(
+        failure_threshold=settings.redis_circuit_breaker_threshold,
+        recovery_seconds=settings.redis_circuit_breaker_recovery_seconds,
+    )
+    resilient = ResilientRateLimitStore(
+        primary=redis_store,
+        fallback=fallback,
+        circuit_breaker=breaker,
+        default_policy=FailurePolicy(settings.failure_policy),
+        sensitive_policy=FailurePolicy(settings.sensitive_failure_policy),
+    )
+    return resilient, redis_store
+
+
+def create_app(
+    custom_settings: Optional[Settings] = None,
+    custom_rate_limit_store: Optional[RateLimitStore] = None,
+) -> FastAPI:
     """Create and configure a modular FastAPI application instance."""
     settings = custom_settings or get_settings()
     configure_logging(settings.log_level)
@@ -99,7 +135,12 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     app.state.is_ready = False
     app.state.demo_user_repo = DemoUserRepository()
     app.state.demo_catalog_repo = DemoCatalogRepository()
-    rate_limit_store = MemoryRateLimitStore(max_keys=settings.memory_fallback_max_keys)
+    if custom_rate_limit_store is not None:
+        rate_limit_store: RateLimitStore = custom_rate_limit_store
+        redis_store: Optional[RedisRateLimitStore] = None
+    else:
+        rate_limit_store, redis_store = build_rate_limit_store(settings)
+    app.state.redis_store = redis_store
     app.state.rate_limit_store = rate_limit_store
     app.state.rate_limiter_engine = RateLimiterEngine(store=rate_limit_store)
     app.state.policy_registry = build_default_policy_registry(settings)

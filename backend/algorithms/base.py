@@ -33,6 +33,7 @@ class RateLimitDecision:
     cost: int
     storage_key: str
     receipt_id: Optional[str] = None
+    degraded: bool = False
 
 
 class BaseRateLimitAlgorithm(ABC):
@@ -61,6 +62,7 @@ class BaseRateLimitAlgorithm(ABC):
         consume: bool = True,
         burst_capacity: Optional[int] = None,
         refill_rate: Optional[float] = None,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         """Evaluate request against the algorithm and optionally consume quota."""
 

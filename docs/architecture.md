@@ -391,9 +391,12 @@ Every rate-limited response includes standard headers:
 
 ## 9. Distributed Storage, Failure Modes & Consistency Notes
 
-- **Redis Atomicity:** Fixed Window, Sliding Window (sorted set / sub-window counter), and Token Bucket execute inside single Redis Lua scripts so read-compute-write is strictly atomic across concurrent FastAPI workers.
-- **Redis Cluster Compatibility:** Multi-key Lua scripts use Redis hash tags `{scope_key}` when multiple keys are touched, or single-key Lua scripts per policy evaluation to remain 100% Redis Cluster compatible.
-- **Local Fallback Consistency Limitation:** When the Redis circuit breaker opens, each FastAPI instance falls back to its local bounded in-memory store (`MemoryStore`). During fallback, effective per-instance quota enforcement means N independent workers allow up to N × quota until Redis recovers. This limitation is explicitly surfaced in `System Health` and mitigated on sensitive endpoints via `fail_closed`.
+- **Redis Atomicity & Clock Consistency:** Fixed Window, Sliding Window Log, and Token Bucket execute inside single-key Redis Lua scripts (`backend/storage/redis_store.py`). By default, Lua scripts read Redis `TIME` directly so distributed FastAPI workers do not suffer wall-clock skew.
+- **Redis Cluster Compatibility & Key Placement:** Every Lua script touches exactly one key (`KEYS[1]`), eliminating `CROSSSLOT` errors in Redis Cluster. Keys are formatted `aegis:{tenant_id}:<policy_id>:<actor>` using `{tenant_id}` hash tags so a tenant's rate-limit keys colocate on the same hash slot if multi-key tenant operations are added later. Note that `FLUSHDB` in `clear()` is strictly for single-node dev/test environments and is not used on production clusters.
+- **Circuit Breaker & Failure Policies:** `ResilientRateLimitStore` wraps `RedisRateLimitStore` with a `CircuitBreaker` (`CLOSED -> OPEN -> HALF_OPEN -> CLOSED`). Configurable failure policies apply per route sensitivity:
+  - General endpoints default to `local_fallback` (bounded LRU+TTL `MemoryRateLimitStore`, emitting `X-AegisGate-Storage-Mode: degraded`).
+  - Sensitive endpoints (`/api/v1/auth`, `/api/v1/api-keys`, `/api/v1/policies`, `/api/v1/clients`) default to `fail_closed` (returning HTTP `503 SERVICE_UNAVAILABLE` with `Retry-After`) to prevent distributed brute-force bypass during Redis outages.
+- **Quota Behavior During Failure & Recovery:** When the circuit opens into `local_fallback`, each FastAPI instance tracks fresh local counters starting from 0; across $N$ independent workers, total admitted traffic can temporarily reach up to $N \times \text{quota}$ until Redis recovers. Once `recovery_seconds` elapses (`HALF_OPEN`) and a Redis operation or health probe succeeds, the breaker closes and enforcement immediately resumes on authoritative Redis counters (which continue aging via `EXPIRE`).
 - **Policy Evaluation Ordering:** Stacked policies are sorted deterministically by scope specificity and checked via dry-run/atomic pre-check or rollback-safe accounting so rejected requests do not double-charge or partially corrupt downstream policy counters.
 
 ---

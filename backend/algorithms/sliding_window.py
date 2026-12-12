@@ -31,6 +31,7 @@ class SlidingWindowAlgorithm(BaseRateLimitAlgorithm):
         consume: bool = True,
         burst_capacity: Optional[int] = None,
         refill_rate: Optional[float] = None,
+        is_sensitive: bool = False,
     ) -> StoreOutcome:
         return await self._store.evaluate_sliding_window(
             key=key,
@@ -39,6 +40,7 @@ class SlidingWindowAlgorithm(BaseRateLimitAlgorithm):
             cost=cost,
             now=now,
             consume=consume,
+            is_sensitive=is_sensitive,
         )
 
     async def refund(

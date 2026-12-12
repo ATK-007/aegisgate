@@ -79,8 +79,11 @@ def rate_limit(
                     trusted = (
                         settings.trusted_proxies if settings is not None else ["127.0.0.1", "::1"]
                     )
+                    sensitive_prefixes = (
+                        settings.sensitive_path_prefixes if settings is not None else []
+                    )
                     subject = getattr(request.state, "rate_limit_subject", None) or (
-                        extract_rate_limit_subject(request, trusted)
+                        extract_rate_limit_subject(request, trusted, sensitive_prefixes)
                     )
                     target = scope_target or (
                         None if scope == PolicyScope.GLOBAL else request.url.path
