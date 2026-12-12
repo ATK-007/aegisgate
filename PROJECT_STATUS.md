@@ -1,6 +1,6 @@
 # AegisGate – Project Status
 
-**Current Phase:** Phase 1 – Step 3 (Backend Development) Complete
+**Current Phase:** Phase 2 – Step 4 (Advanced Rate-Limiting Engine) Complete
 **Last Updated:** 2026-12-12
 
 ---
@@ -23,8 +23,15 @@
   - Implemented standardized `ApiResponse` / `ApiErrorResponse` envelopes (`backend/schemas/common.py`), health probes (`/health/live`, `/health/ready`), and foundational `/api/v1` demo endpoints (`/auth/register` with Argon2id, `/auth/login`, `/demo/data`, `/demo/search`, `/demo/heavy-compute`) backed by repository and service layers.
   - Verified with `ruff check` (0 errors), `mypy` (0 issues in 26 files), `pytest` (12/12 unit tests passed), and live `uvicorn` HTTP probes.
 
+- [x] **Step 4 – Advanced Rate-Limiting Engine:**
+  - Implemented independent `FixedWindowAlgorithm`, `SlidingWindowAlgorithm`, and `TokenBucketAlgorithm` modules (`backend/algorithms/`) with explicit complexity documentation and consistent non-consumption of rejected requests.
+  - Built common `RateLimitStore` interface (`backend/storage/base.py`) and thread/async-safe bounded LRU+TTL `MemoryRateLimitStore` (`backend/storage/memory_store.py`).
+  - Built `PolicyRegistry` (`backend/policies/models.py`) supporting `global`, `tenant`, `endpoint_group`, `endpoint`, `user`, and `api_key` scopes, weighted request costs, burst capacity, refill rates, and configurable endpoint exemptions.
+  - Implemented `RateLimiterEngine` (`backend/algorithms/engine.py`) with two-phase stacked policy evaluation, most-restrictive enforcement, duplicate-charging prevention, and rollback refunds.
+  - Wired all three FastAPI integration methods: global `RateLimitMiddleware` (`backend/middleware/rate_limit.py`), `@rate_limit` decorator (`backend/policies/decorators.py`), and `rate_limit_dependency` DI (`backend/policies/dependencies.py`).
+  - Verified with `ruff check` (0 errors), `mypy` (0 issues in 37 files), and `pytest` (23/23 tests passed).
+
 ## Pending Roadmap
-- [ ] **Step 4:** Rate-limiting engine (Fixed Window, Sliding Window, Token Bucket, middleware/decorator/DI, stacked weighted policies).
 - [ ] **Step 5:** Redis distributed rate limiting (atomic Lua scripts, circuit breaker, bounded memory fallback).
 - [ ] **Step 6:** PostgreSQL database, async SQLAlchemy models, Alembic migrations, tenant isolation.
 - [ ] **Step 7:** Authentication (JWT, Argon2id, API keys, RBAC) and client fingerprinting (`RELAXED`, `NORMAL`, `STRICT`).

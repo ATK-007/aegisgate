@@ -6,7 +6,10 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
+from backend.algorithms.base import AlgorithmType
 from backend.middleware.exceptions import _get_request_id
+from backend.policies.decorators import rate_limit
+from backend.policies.dependencies import rate_limit_dependency
 from backend.repositories.demo_repository import DemoCatalogRepository, DemoUserRepository
 from backend.schemas.common import build_success_response
 from backend.schemas.demo import (
@@ -70,7 +73,21 @@ async def get_demo_data(
     return build_success_response(_get_request_id(request), data.model_dump(mode="json"))
 
 
-@router.get("/demo/search", summary="Search security telemetry records")
+@router.get(
+    "/demo/search",
+    summary="Search security telemetry records",
+    dependencies=[
+        Depends(
+            rate_limit_dependency(
+                quota=30,
+                window_seconds=60,
+                algorithm=AlgorithmType.SLIDING_WINDOW,
+                cost=2,
+                policy_id="demo_search_weighted",
+            )
+        )
+    ],
+)
 async def search_demo_data(
     request: Request,
     q: str = Query(min_length=1, max_length=100),
@@ -83,6 +100,13 @@ async def search_demo_data(
 
 
 @router.post("/demo/heavy-compute", summary="Execute bounded resource-intensive operation")
+@rate_limit(
+    quota=20,
+    window_seconds=60,
+    algorithm=AlgorithmType.TOKEN_BUCKET,
+    cost=2,
+    policy_id="demo_heavy_compute_bucket",
+)
 async def heavy_compute(
     payload: HeavyComputeRequest,
     request: Request,

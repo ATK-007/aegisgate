@@ -395,3 +395,18 @@ Every rate-limited response includes standard headers:
 - **Redis Cluster Compatibility:** Multi-key Lua scripts use Redis hash tags `{scope_key}` when multiple keys are touched, or single-key Lua scripts per policy evaluation to remain 100% Redis Cluster compatible.
 - **Local Fallback Consistency Limitation:** When the Redis circuit breaker opens, each FastAPI instance falls back to its local bounded in-memory store (`MemoryStore`). During fallback, effective per-instance quota enforcement means N independent workers allow up to N × quota until Redis recovers. This limitation is explicitly surfaced in `System Health` and mitigated on sensitive endpoints via `fail_closed`.
 - **Policy Evaluation Ordering:** Stacked policies are sorted deterministically by scope specificity and checked via dry-run/atomic pre-check or rollback-safe accounting so rejected requests do not double-charge or partially corrupt downstream policy counters.
+
+---
+
+## 10. Rate-Limiting Algorithm Complexity & Quota Accounting Policy
+
+### Rejected Request Policy
+Across all three algorithms (`fixed_window`, `sliding_window`, `token_bucket`), **rejected requests do not consume quota**. This guarantees exact `Retry-After` recovery semantics and prevents sustained abusive traffic from permanently extending block windows for legitimate clients. When stacked policies are evaluated, AegisGate performs a non-mutating check pass followed by a race-safe commit/rollback pass so that a stricter policy rejection never partially consumes looser policies.
+
+### Algorithm Complexity Summary
+
+| Algorithm | Time Complexity | Space Complexity | Behavioral Characteristics |
+| --- | --- | --- | --- |
+| **Fixed Window** | $O(1)$ per request | $O(1)$ per active client-policy key | Minimal state; resets cleanly at window boundaries; allows up to 2x boundary bursts |
+| **Sliding Window Log** | $O(m)$ amortized $O(1)$ in memory; $O(m + \log K)$ in Redis | $O(K)$ per active key ($K \le \text{quota}$) | Exact rolling window with weighted cost tracking; eliminates boundary bursts |
+| **Token Bucket** | $O(1)$ per request | $O(1)$ per active client-policy key | Lazy continuous token refill; absorbs controlled bursts up to `burst_capacity` |

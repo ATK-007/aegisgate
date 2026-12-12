@@ -24,12 +24,14 @@ class AppError(Exception):
         message: str,
         status_code: int = status.HTTP_400_BAD_REQUEST,
         details: Optional[dict[str, Any]] = None,
+        headers: Optional[dict[str, str]] = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.details = details
+        self.headers = headers
 
 
 def _get_request_id(request: Request) -> str:
@@ -54,6 +56,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 message=exc.message,
                 details=exc.details,
             ),
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)

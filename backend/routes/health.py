@@ -38,8 +38,14 @@ async def readiness(request: Request) -> dict[str, Any]:
     started_at: float = getattr(request.app.state, "started_at", time.monotonic())
     uptime = round(max(0.0, time.monotonic() - started_at), 3)
     is_ready: bool = getattr(request.app.state, "is_ready", True)
+    store = getattr(request.app.state, "rate_limit_store", None)
+    store_status = "healthy" if store is not None else "unconfigured"
+    if store is not None:
+        health_info = await store.health_check()
+        store_status = f"{health_info.get('backend', 'unknown')}:{health_info.get('status', 'ok')}"
     checks = {
         "api": "ready" if is_ready else "starting",
+        "rate_limit_store": store_status,
         "redis": "not_configured_step5",
         "database": "not_configured_step6",
     }

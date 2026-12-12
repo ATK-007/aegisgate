@@ -49,7 +49,26 @@ class Settings(BaseSettings):
     database_url: str = ""
     redis_url: str = ""
 
-    @field_validator("cors_origins", "trusted_proxies", mode="before")
+    # Rate Limiting (Step 4)
+    rate_limit_enabled: bool = True
+    default_algorithm: str = Field(
+        default="sliding_window",
+        pattern="^(fixed_window|sliding_window|token_bucket)$",
+    )
+    default_quota: int = Field(default=100, ge=1, le=1_000_000)
+    default_window_seconds: int = Field(default=60, ge=1, le=86_400)
+    memory_fallback_max_keys: int = Field(default=10_000, ge=10, le=1_000_000)
+    exempt_paths: list[str] = Field(
+        default_factory=lambda: [
+            "/health/live",
+            "/health/ready",
+            "/docs",
+            "/redoc",
+            "/openapi.json",
+        ]
+    )
+
+    @field_validator("cors_origins", "trusted_proxies", "exempt_paths", mode="before")
     @classmethod
     def _split_csv_list(cls, value: object) -> list[str]:
         if isinstance(value, str):
