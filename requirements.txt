@@ -1,0 +1,35 @@
+# Core Web Framework
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+pydantic==2.10.3
+pydantic-settings==2.6.1
+python-multipart==0.0.19
+starlette==0.41.3
+
+# Distributed Storage & Caching
+redis==5.2.1
+
+# Database & Migrations
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+greenlet==3.1.1
+
+# Security & Authentication
+argon2-cffi==23.1.0
+PyJWT==2.10.1
+cryptography==44.0.0
+
+# Observability & Monitoring
+prometheus-client==0.21.1
+opentelemetry-api==1.29.0
+opentelemetry-sdk==1.29.0
+opentelemetry-instrumentation-fastapi==0.50b0
+
+# Reporting & Outbound Notifications
+httpx==0.28.1
+reportlab==4.2.5
+
+# Optional Anomaly Detection (Step 13)
+scikit-learn==1.6.0
+numpy==2.0.2
