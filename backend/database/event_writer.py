@@ -57,6 +57,7 @@ class AsyncEventDispatcher:
         maxsize: int = 5000,
         flush_interval_seconds: float = 1.0,
         batch_size: int = 100,
+        event_publisher: Optional[Any] = None,
     ) -> None:
         self._db = db_manager
         self._queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=maxsize)
@@ -65,6 +66,7 @@ class AsyncEventDispatcher:
         self._worker_task: Optional[asyncio.Task[None]] = None
         self._dropped_count = 0
         self._flushed_count = 0
+        self._event_publisher = event_publisher
 
     @property
     def dropped_count(self) -> int:
@@ -166,4 +168,35 @@ class AsyncEventDispatcher:
                 session.add_all(orm_objects)
             written += len(orm_objects)
             self._flushed_count += len(orm_objects)
+
+            # Publish persisted events to real-time subscribers (WebSocket/SSE).
+            if self._event_publisher is not None:
+                for item in batch:
+                    if isinstance(item, QueuedSecurityEvent):
+                        try:
+                            await self._event_publisher(
+                                {
+                                    "id": str(item.organization_id),
+                                    "organization_id": str(item.organization_id),
+                                    "client_profile_id": (
+                                        str(item.client_profile_id)
+                                        if item.client_profile_id
+                                        else None
+                                    ),
+                                    "request_id": item.request_id,
+                                    "endpoint": item.endpoint,
+                                    "method": item.method,
+                                    "event_type": item.event_type,
+                                    "severity": item.severity,
+                                    "risk_score": item.risk_score,
+                                    "mitigation_action": item.mitigation_action,
+                                    "explanation": item.explanation,
+                                    "details": item.details,
+                                    "occurred_at": item.occurred_at.isoformat()
+                                    if hasattr(item.occurred_at, "isoformat")
+                                    else str(item.occurred_at),
+                                }
+                            )
+                        except Exception as exc:  # pragma: no cover - defensive
+                            logger.warning("Event publisher failed: %s", exc)
         return written

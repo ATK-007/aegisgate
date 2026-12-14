@@ -97,6 +97,15 @@ class Settings(BaseSettings):
         ]
     )
 
+    # Monitoring & Observability (Step 12)
+    prometheus_enabled: bool = True
+    otel_enabled: bool = False
+    otel_exporter_otlp_endpoint: str = "http://localhost:4317"
+    alert_webhook_allowlist: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_from: str = "alerts@aegisgate.local"
+
     @field_validator(
         "cors_origins", "trusted_proxies", "exempt_paths", "sensitive_path_prefixes", mode="before"
     )

@@ -1,63 +1,29 @@
-"""Foundational versioned API endpoints for auth and protected demo resources."""
+"""Foundational versioned API endpoints for protected demo resources."""
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request
 
 from backend.algorithms.base import AlgorithmType
 from backend.middleware.exceptions import _get_request_id
 from backend.policies.decorators import rate_limit
 from backend.policies.dependencies import rate_limit_dependency
-from backend.repositories.demo_repository import DemoCatalogRepository, DemoUserRepository
+from backend.repositories.demo_repository import DemoCatalogRepository
 from backend.schemas.common import build_success_response
 from backend.schemas.demo import (
-    DemoLoginRequest,
-    DemoRegisterRequest,
     HeavyComputeRequest,
 )
-from backend.services.demo_service import DemoAuthService, DemoResourceService
+from backend.services.demo_service import DemoResourceService
 
-router = APIRouter(tags=["Foundational Demo API"])
-
-
-def get_auth_service(request: Request) -> DemoAuthService:
-    """Resolve DemoAuthService backed by application-scoped user repository."""
-    repo: DemoUserRepository = request.app.state.demo_user_repo
-    return DemoAuthService(repo)
+router = APIRouter(tags=["Protected Demo API"])
 
 
 def get_resource_service(request: Request) -> DemoResourceService:
     """Resolve DemoResourceService backed by application-scoped catalog repository."""
     repo: DemoCatalogRepository = request.app.state.demo_catalog_repo
     return DemoResourceService(repo)
-
-
-@router.post(
-    "/auth/register",
-    status_code=status.HTTP_201_CREATED,
-    summary="Register a foundational user account",
-)
-async def register_user(
-    payload: DemoRegisterRequest,
-    request: Request,
-    service: DemoAuthService = Depends(get_auth_service),
-) -> dict[str, Any]:
-    """Register a user with Argon2id password hashing."""
-    user = service.register_user(payload)
-    return build_success_response(_get_request_id(request), user.model_dump(mode="json"))
-
-
-@router.post("/auth/login", summary="Verify user credentials")
-async def login_user(
-    payload: DemoLoginRequest,
-    request: Request,
-    service: DemoAuthService = Depends(get_auth_service),
-) -> dict[str, Any]:
-    """Authenticate user credentials against stored Argon2id hash."""
-    result = service.authenticate_user(payload)
-    return build_success_response(_get_request_id(request), result.model_dump(mode="json"))
 
 
 @router.get("/demo/data", summary="Retrieve paginated security telemetry records")

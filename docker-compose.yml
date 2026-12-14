@@ -1,0 +1,201 @@
+services:
+  # ------------------------------------------------------------------
+  # PostgreSQL - Primary database
+  # ------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: aegisgate-postgres
+    environment:
+      POSTGRES_USER: ${AEGIS_POSTGRES_USER:-aegisgate}
+      POSTGRES_PASSWORD: ${AEGIS_POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${AEGIS_POSTGRES_DB:-aegisgate}
+    volumes:
+      - aegisgate_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AEGIS_POSTGRES_USER:-aegisgate} -d ${AEGIS_POSTGRES_DB:-aegisgate}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+  # ------------------------------------------------------------------
+  # Redis - Distributed rate limiting store
+  # ------------------------------------------------------------------
+  redis:
+    image: redis:7.4-alpine
+    container_name: aegisgate-redis
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - aegisgate_redis_data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+  # ------------------------------------------------------------------
+  # Backend - FastAPI application
+  # ------------------------------------------------------------------
+  backend:
+    build:
+      context: ..
+      dockerfile: aegisgate/Dockerfile.backend
+    container_name: aegisgate-backend
+    environment:
+      AEGIS_ENV: production
+      AEGIS_DEBUG: "false"
+      AEGIS_LOG_LEVEL: INFO
+      AEGIS_API_V1_PREFIX: /api/v1
+      AEGIS_HOST: 0.0.0.0
+      AEGIS_PORT: 8000
+      AEGIS_DATABASE_URL: postgresql+asyncpg://${AEGIS_POSTGRES_USER:-aegisgate}:${AEGIS_POSTGRES_PASSWORD:-changeme}@postgres:5432/${AEGIS_POSTGRES_DB:-aegisgate}
+      AEGIS_DB_POOL_SIZE: 10
+      AEGIS_DB_MAX_OVERFLOW: 20
+      AEGIS_REDIS_URL: redis://redis:6379/0
+      AEGIS_REDIS_TIMEOUT_SECONDS: 1.5
+      AEGIS_REDIS_POOL_MAX_CONNECTIONS: 50
+      AEGIS_JWT_SECRET_KEY: ${AEGIS_JWT_SECRET_KEY:-changeme-jwt-secret-min-32-chars}
+      AEGIS_JWT_ALGORITHM: HS256
+      AEGIS_ACCESS_TOKEN_EXPIRE_MINUTES: 30
+      AEGIS_REFRESH_TOKEN_EXPIRE_DAYS: 7
+      AEGIS_FINGERPRINT_HMAC_SECRET: ${AEGIS_FINGERPRINT_HMAC_SECRET:-changeme-hmac-secret-min-32-chars}
+      AEGIS_FINGERPRINT_LEVEL: NORMAL
+      AEGIS_TRUSTED_PROXIES: 127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      AEGIS_CORS_ORIGINS: http://localhost:5173,http://localhost:3000,http://nginx:80
+      AEGIS_MAX_REQUEST_BODY_BYTES: 1048576
+      AEGIS_REQUEST_TIMEOUT_SECONDS: 15
+      AEGIS_RATE_LIMIT_ENABLED: "true"
+      AEGIS_DEFAULT_ALGORITHM: sliding_window
+      AEGIS_DEFAULT_QUOTA: 100
+      AEGIS_DEFAULT_WINDOW_SECONDS: 60
+      AEGIS_MEMORY_FALLBACK_MAX_KEYS: 10000
+      AEGIS_FAILURE_POLICY: local_fallback
+      AEGIS_SENSITIVE_FAILURE_POLICY: fail_closed
+      AEGIS_ADAPTIVE_PROTECTION_ENABLED: "true"
+      AEGIS_SHADOW_MODE: "false"
+      AEGIS_PROMETHEUS_ENABLED: "true"
+      AEGIS_OTEL_ENABLED: "false"
+      AEGIS_OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
+      AEGIS_ALERT_WEBHOOK_ALLOWLIST: ""
+      AEGIS_SMTP_HOST: ""
+      AEGIS_SMTP_PORT: 587
+      AEGIS_SMTP_FROM: alerts@aegisgate.local
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+  # ------------------------------------------------------------------
+  # Frontend - React/TypeScript SOC Dashboard
+  # ------------------------------------------------------------------
+  frontend:
+    build:
+      context: ..
+      dockerfile: aegisgate/Dockerfile.frontend
+    container_name: aegisgate-frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+  # ------------------------------------------------------------------
+  # Nginx - Reverse proxy and TLS termination
+  # ------------------------------------------------------------------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: aegisgate-nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+  # ------------------------------------------------------------------
+  # Prometheus - Metrics collection
+  # ------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: aegisgate-prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - aegisgate_prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--web.listen-address=0.0.0.0:9090"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+  # ------------------------------------------------------------------
+  # Grafana - Dashboards and visualization
+  # ------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: aegisgate-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - aegisgate_grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - aegisgate-network
+
+volumes:
+  aegisgate_postgres_data:
+  aegisgate_redis_data:
+  aegisgate_prometheus_data:
+  aegisgate_grafana_data:
+
+networks:
+  aegisgate-network:
+    driver: bridge

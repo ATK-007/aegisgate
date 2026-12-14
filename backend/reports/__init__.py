@@ -1,1 +1,5 @@
-"""PDF/CSV security report generation and hash-chained audit verification."""
+"""PDF and CSV report generation for AegisGate security reports."""
+
+from backend.reports.report_generator import ReportGenerator
+
+__all__ = ["ReportGenerator"]

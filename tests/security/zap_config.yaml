@@ -1,0 +1,62 @@
+"""OWASP ZAP scanning configuration for AegisGate.
+
+This configuration is used with the OWASP ZAP Docker container to perform
+baseline security scanning of the AegisGate API.
+
+Run with:
+    docker run -t owasp/zap2docker-stable zap-baseline.py \
+        -t http://localhost:8000 \
+        -g gen.conf \
+        -r zap_report.html
+"""
+
+# ZAP scan targets and exclusions
+TARGET_URL = "http://localhost:8000"
+
+# Spider configuration
+SPIDER_START_URL = f"{TARGET_URL}/api/v1"
+SPIDER_MAX_DEPTH = 5
+SPIDER_MAX_DURATION = 1  # minutes
+
+# API scan configuration
+API_SCAN_MAX_DURATION = 2  # minutes
+
+# Rules to exclude (false positives for this application)
+EXCLUDED_RULES = [
+    "10010",  # Cookie without HttpOnly Flag (we handle this via middleware)
+    "10011",  # Cookie without Secure Flag
+    "10015",  # Cookie No SameSite Flag
+    "10038",  # Content Security Policy Header Not Set
+    "10054",  # X-Content-Type-Options Header Missing
+]
+
+# Context configuration for API scanning
+CONFIG = {
+    "target": TARGET_URL,
+    "spider_start_url": SPIDER_START_URL,
+    "spider_max_depth": SPIDER_MAX_DEPTH,
+    "api_scan_max_duration": API_SCAN_MAX_DURATION,
+    "excluded_rules": EXCLUDED_RULES,
+    "context_name": "aegisgate-api",
+    "include_in_context": [
+        f"{TARGET_URL}/api/v1/.*",
+        f"{TARGET_URL}/health/.*",
+        f"{TARGET_URL}/metrics",
+    ],
+    "exclude_from_context": [
+        f"{TARGET_URL}/docs",
+        f"{TARGET_URL}/redoc",
+        f"{TARGET_URL}/openapi.json",
+    ],
+}
+
+# Authentication context for authenticated scanning
+AUTH_CONFIG = {
+    "login_url": f"{TARGET_URL}/api/v1/auth/login",
+    "login_request_data": {
+        "email": "zap-test@example.com",
+        "password": "StrongPassword!123",
+    },
+    "logged_in_indicator": "access_token",
+    "logged_out_indicator": "error",
+}

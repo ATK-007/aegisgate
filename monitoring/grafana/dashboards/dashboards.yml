@@ -1,0 +1,12 @@
+# Grafana dashboard provisioning
+apiVersion: 1
+
+providers:
+  - name: 'AegisGate Dashboards'
+    orgId: 1
+    folder: ''
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    options:
+      paths: /etc/grafana/provisioning/dashboards

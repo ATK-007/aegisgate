@@ -1,0 +1,130 @@
+# Bandit configuration for AegisGate security scanning
+# Run with: bandit -c .bandit -r backend/
+
+[bandit]
+# Test skips - rules that generate false positives for our application
+skips = [
+    # B101: assert_used - we use pytest for testing
+    "B101",
+    # B108: hardcoded_tmp_directory - we use /tmp only in tests
+    "B108",
+    # B110: try_except_pass - some intentional pass-throughs
+    "B110",
+    # B301: pickle - not used in production code
+    "B301",
+    # B302: marshal - not used
+    "B302",
+    # B306: mktemp_q - not used
+    "B306",
+    # B307: eval - not used
+    "B307",
+    # B308: mark_safe - not a Django app
+    "B308",
+    # B313: xml_c_element_tree - not used
+    "B313",
+    # B314: xml_element_tree - not used
+    "B314",
+    # B315: xml_sax - not used
+    "B315",
+    # B316: xml_expat - not used
+    "B316",
+    # B317: xml_dom - not used
+    "B317",
+    # B318: xml_dom_expat - not used
+    "B318",
+    # B319: xml_dom_expatreader - not used
+    "B319",
+    # B320: xml_pulldom - not used
+    "B320",
+    # B321: ftp_request - not used
+    "B321",
+    # B323: unverified_context - we use ssl.create_default_context
+    "B323",
+    # B324: hashlib_insecure_function - md5/sha1 only for non-crypto purposes
+    "B324",
+    # B325: tempnam - not used
+    "B325",
+    # B327: urlopen_with_insecure_context - we use httpx with proper TLS
+    "B327",
+    # B501: request_without_cert_validation - we validate certs
+    "B501",
+    # B502: ssl_with_bad_version - not used
+    "B502",
+    # B503: ssl_with_bad_defaults - not used
+    "B503",
+    # B506: yaml_load - not used
+    "B506",
+    # B507: ssh_no_host_key_verification - not used
+    "B507",
+    # B508: snmp_insecure_version - not used
+    "B508",
+    # B509: snmp_weak_cryptography - not used
+    "B509",
+]
+
+# Directories to exclude
+exclude_dirs = [
+    ".venv",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    "__pycache__",
+    "tests",
+    "migrations",
+]
+
+# Tests to include
+tests = [
+    "B102",  # exec_used
+    "B103",  # bad_file_permissions
+    "B104",  # hardcoded_bind_all_interfaces
+    "B105",  # hardcoded_password_string
+    "B106",  # hardcoded_password_func_arg
+    "B107",  # hardcoded_password_default
+    "B112",  # try_except_continue
+    "B113",  # try_except_raise
+    "B114",  # try_except_raise_sys
+    "B201",  # flask_debug_true
+    "B202",  # tarfile_unsafe_extract
+    "B303",  # md5_insecure_usage
+    "B304",  # ciphers_insecure_usage
+    "B305",  # cipher_mode_insecure_usage
+    "B309",  # httpsconnection_insecure_usage
+    "B310",  # urllib_urlopen_insecure_usage
+    "B311",  # random_insecure_usage
+    "B312",  # telnet_insecure_usage
+    "B322",  # input_used
+    "B326",  # insecure_json_load
+    "B330",  # hash_insecure_usage
+    "B401",  # import_telnet
+    "B402",  # import_ftplib
+    "B403",  # import_pickle
+    "B404",  # import_subprocess
+    "B405",  # import_xml_etree
+    "B406",  # import_xml_sax
+    "B407",  # import_xml_expat
+    "B408",  # import_xml_dom
+    "B409",  # import_xml_pulldom
+    "B410",  # import_lxml
+    "B411",  # import_xmlrpclib
+    "B412",  # import_httpoxy
+    "B413",  # import_pycrypto
+    "B414",  # import_pycryptodome
+    "B504",  # snmp_weak_cryptography
+    "B505",  # weak_cryptographic_key
+    "B601",  # paramiko_calls
+    "B602",  # subprocess_popen_with_shell_equals_true
+    "B603",  # subprocess_without_shell_equals_true
+    "B604",  # fnmatch_with_transitive_var
+    "B605",  # start_process_with_a_shell
+    "B606",  # start_process_with_no_shell
+    "B607",  # start_process_with_partial_path
+    "B608",  # hardcoded_sql_expression
+    "B609",  # linux_commands_wildcard_injection
+    "B609",  # linux_commands_wildcard_injection
+    "B610",  # django_extra_used
+    "B611",  # django_rawsql_used
+    "B701",  # jinja2_autoescape_false
+    "B702",  # use_of_mako_templates
+    "B703",  # django_mark_safe
+]

@@ -50,6 +50,7 @@ class RateLimitPolicy(BaseModel):
     cost: int = Field(default=1, ge=1, le=10_000)
     priority: int = Field(default=100, ge=0, le=10_000)
     enabled: bool = True
+    shadow_mode: bool = Field(default=False)
 
     @model_validator(mode="after")
     def _validate_policy_consistency(self) -> RateLimitPolicy:

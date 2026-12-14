@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Optional
 
 import httpx
 import pytest
 from backend.config import Settings
+from backend.database.models import Base, Organization, Role
+from backend.database.session import DatabaseManager
 from backend.main import create_app
+from backend.middleware.exceptions import AppError
+from sqlalchemy import create_engine as create_sync_engine
 
 
 @pytest.fixture
-def test_settings() -> Settings:
+def test_settings(tmp_path) -> Settings:
+    db_file = tmp_path / "test_aegisgate.db"
+    db_url = f"sqlite+aiosqlite:///{db_file}"
     return Settings(
         env="test",
         debug=False,
@@ -19,12 +26,49 @@ def test_settings() -> Settings:
         max_request_body_bytes=1024,
         request_timeout_seconds=0.5,
         cors_origins=["http://localhost:5173"],
+        database_url=db_url,
     )
 
 
 @pytest.fixture
-def test_app(test_settings: Settings):
-    return create_app(custom_settings=test_settings)
+async def test_app(test_settings: Settings):
+    app = create_app(custom_settings=test_settings)
+    db_manager: Optional[DatabaseManager] = getattr(app.state, "db_manager", None)
+    if db_manager is not None:
+        # Create all tables and seed minimal data using a sync engine.
+        sync_url = str(test_settings.database_url).replace("+aiosqlite", "")
+        sync_engine = create_sync_engine(sync_url)
+        Base.metadata.create_all(sync_engine)
+        from sqlalchemy import select
+        from sqlalchemy.orm import Session
+        with Session(sync_engine) as session:
+            for name, desc, perms in [
+                ("admin", "Full organization administration", ["*"]),
+                ("analyst", "Security operations analyst", ["read:*", "clients:block"]),
+                ("readonly", "Read-only SOC visibility", ["read:*"]),
+            ]:
+                existing = (
+                    session.execute(select(Role).where(Role.name == name)).scalar_one_or_none()
+                )
+                if existing is None:
+                    session.add(Role(name=name, description=desc, permissions=perms))
+            org = (
+                session.execute(
+                    select(Organization).where(Organization.slug == "default-org")
+                ).scalar_one_or_none()
+            )
+            if org is None:
+                session.add(
+                    Organization(
+                        name="AegisGate Default Organization",
+                        slug="default-org",
+                        status="active",
+                        settings={},
+                    )
+                )
+            session.commit()
+        sync_engine.dispose()
+    return app
 
 
 async def test_health_live_and_ready_endpoints(test_app) -> None:
@@ -111,47 +155,78 @@ async def test_unhandled_exception_does_not_leak_internal_details(test_app) -> N
     assert "sensitive internal" not in resp.text
 
 
-async def test_demo_register_login_and_duplicate_conflict(test_app) -> None:
-    transport = httpx.ASGITransport(app=test_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        reg = await client.post(
-            "/api/v1/auth/register",
-            json={
-                "email": "Analyst@Example.com",
-                "full_name": "Alex Rivera",
-                "password": "StrongPassword!123",
-                "organization_slug": "sec-ops",
-            },
-        )
-        assert reg.status_code == 201
-        reg_data = reg.json()["data"]
-        assert reg_data["email"] == "analyst@example.com"
-        assert "password_hash" not in reg_data
+async def test_auth_service_register_login_duplicate(test_app) -> None:
+    """Test AuthService register/login/duplicate flow directly (service level)."""
+    db_manager: Optional[DatabaseManager] = getattr(test_app.state, "db_manager", None)
+    assert db_manager is not None, "DatabaseManager must be configured"
 
-        dup = await client.post(
-            "/api/v1/auth/register",
-            json={
-                "email": "analyst@example.com",
-                "full_name": "Alex Rivera",
-                "password": "StrongPassword!123",
-            },
-        )
-        assert dup.status_code == 409
-        assert dup.json()["error"]["code"] == "USER_ALREADY_EXISTS"
+    from backend.repositories.db_repositories import (
+        APIKeyRepository,
+        ClientProfileRepository,
+        OrganizationRepository,
+        UserRepository,
+    )
+    from backend.schemas.auth import LoginRequest, RegisterRequest
+    from backend.security.auth_service import AuthService
 
-        login_ok = await client.post(
-            "/api/v1/auth/login",
-            json={"email": "analyst@example.com", "password": "StrongPassword!123"},
+    async with db_manager.session_scope() as session:
+        user_repo = UserRepository(session)
+        org_repo = OrganizationRepository(session)
+        client_profile_repo = ClientProfileRepository(session)
+        api_key_repo = APIKeyRepository(session)
+        service = AuthService(
+            session=session,
+            user_repo=user_repo,
+            org_repo=org_repo,
+            client_profile_repo=client_profile_repo,
+            api_key_repo=api_key_repo,
         )
-        assert login_ok.status_code == 200
-        assert login_ok.json()["data"]["authenticated"] is True
 
-        login_bad = await client.post(
-            "/api/v1/auth/login",
-            json={"email": "analyst@example.com", "password": "WrongPassword"},
+        # Register a new user.
+        reg_payload = RegisterRequest(
+            email="Analyst@Example.com",
+            full_name="Alex Rivera",
+            password="StrongPassword!123",
+            organization_slug="sec-ops",
         )
-        assert login_bad.status_code == 401
-        assert login_bad.json()["error"]["code"] == "INVALID_CREDENTIALS"
+        user, access_token, refresh_token = await service.register_user(reg_payload)
+        assert user.email == "analyst@example.com"
+        assert user.full_name == "Alex Rivera"
+        assert access_token
+        assert refresh_token
+
+        # Duplicate registration should fail.
+        try:
+            await service.register_user(reg_payload)
+            raise AssertionError("Expected USER_ALREADY_EXISTS error")
+        except AppError as exc:
+            assert exc.code == "USER_ALREADY_EXISTS"
+            assert exc.status_code == 409
+
+        # Login with correct credentials.
+        login_payload = LoginRequest(
+            email="analyst@example.com",
+            password="StrongPassword!123",
+        )
+        user2, access_token2, refresh_token2 = await service.authenticate_user(login_payload)
+        assert user2.id == user.id
+        assert access_token2
+        assert refresh_token2
+
+        # Login with wrong password should fail.
+        try:
+            await service.authenticate_user(
+                LoginRequest(email="analyst@example.com", password="WrongPassword")
+            )
+            raise AssertionError("Expected INVALID_CREDENTIALS error")
+        except AppError as exc:
+            assert exc.code == "INVALID_CREDENTIALS"
+            assert exc.status_code == 401
+
+        # Get current user.
+        user3 = await service.get_current_user(user.id)
+        assert user3.id == user.id
+        assert user3.is_active
 
 
 async def test_demo_data_search_and_heavy_compute(test_app) -> None:

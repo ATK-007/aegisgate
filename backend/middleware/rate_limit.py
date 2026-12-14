@@ -5,18 +5,24 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import logging
+import time
 from collections.abc import Awaitable
 from typing import Callable, Optional
 
 from fastapi import Request, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from backend.algorithms.base import RateLimitDecision
 from backend.algorithms.engine import EngineEvaluationResult, RateLimiterEngine
+from backend.database.models import ClientProfile
+from backend.database.session import get_db_session
 from backend.middleware.exceptions import _get_request_id
 from backend.policies.models import PolicyRegistry, RateLimitPolicy, RateLimitSubject
+from backend.policies.shadow_mode import ShadowModeWrapper
 from backend.schemas.common import build_error_response
+from backend.security.adaptive_limiter import AdaptiveLimiter
 from backend.storage.base import StorageUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -136,24 +142,105 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         charged_keys: set[str] = getattr(request.state, "rate_limit_charged_keys", set())
         request.state.rate_limit_charged_keys = charged_keys
 
-        try:
-            result = await engine.evaluate_policies(
-                policies=policies,
-                subject=subject,
-                charged_keys=charged_keys,
+        # --- Adaptive rate limiting: adjust policy quotas based on risk score ---
+        adaptive_limiter: Optional[AdaptiveLimiter] = getattr(
+            request.app.state, "adaptive_limiter", None
+        )
+        db_manager = getattr(request.app.state, "db_manager", None)
+        if (
+            adaptive_limiter is not None
+            and adaptive_limiter._config.enabled
+            and db_manager is not None
+        ):
+            try:
+                async for session in get_db_session(request):
+                    stmt = select(ClientProfile).where(
+                        ClientProfile.identifier_hash == subject.client_id
+                    )
+                    db_result = await session.execute(stmt)
+                    profile = db_result.scalar_one_or_none()
+                    break
+
+                if profile is not None:
+                    risk_score = profile.current_risk_score or 0.0
+                    current_mult, last_adjusted = adaptive_limiter.get_client_state(
+                        subject.client_id
+                    )
+                    mult_result = adaptive_limiter.compute_multiplier(
+                        risk_score=risk_score,
+                        current_multiplier=current_mult,
+                        last_adjusted_at=last_adjusted,
+                    )
+                    if mult_result.changed:
+                        adaptive_limiter.set_client_state(
+                            subject.client_id,
+                            mult_result.multiplier,
+                            time.time(),
+                        )
+                    # Adjust all policies with the computed multiplier
+                    adjusted_policies = [
+                        adaptive_limiter.adjust_policy_quota(p, mult_result.multiplier)
+                        for p in policies
+                    ]
+                    policies = adjusted_policies
+                    request.state.adaptive_multiplier = mult_result.multiplier
+                    request.state.adaptive_risk_score = risk_score
+            except Exception as exc:  # noqa: S110
+                logger.warning(
+                    "Adaptive limiting failed, skipping",
+                    extra={"error": type(exc).__name__},
+                )
+
+        # --- Shadow mode: evaluate but don't enforce shadow policies ---
+        shadow_wrapper: Optional[ShadowModeWrapper] = getattr(
+            request.app.state, "shadow_wrapper", None
+        )
+        if shadow_wrapper is not None:
+            try:
+                shadow_result = await shadow_wrapper.evaluate_policies(
+                    policies=policies,
+                    subject=subject,
+                    charged_keys=charged_keys,
+                )
+            except StorageUnavailableError as exc:
+                request_id = _get_request_id(request)
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content=build_error_response(
+                        request_id=request_id,
+                        code="STORAGE_UNAVAILABLE",
+                        message=str(exc),
+                        details={"retry_after": exc.retry_after},
+                    ),
+                    headers={"Retry-After": str(exc.retry_after), "X-Request-ID": request_id},
+                )
+            # Attach shadow decisions to request state for downstream use
+            request.state.shadow_decisions = shadow_result.shadow_decisions
+            request.state.shadow_policies_applied = shadow_result.shadow_policies_applied
+            result = EngineEvaluationResult(
+                allowed=shadow_result.allowed,
+                primary_decision=shadow_result.primary_decision,
+                decisions=shadow_result.decisions,
             )
-        except StorageUnavailableError as exc:
-            request_id = _get_request_id(request)
-            return JSONResponse(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                content=build_error_response(
-                    request_id=request_id,
-                    code="STORAGE_UNAVAILABLE",
-                    message=str(exc),
-                    details={"retry_after": exc.retry_after},
-                ),
-                headers={"Retry-After": str(exc.retry_after), "X-Request-ID": request_id},
-            )
+        else:
+            try:
+                result = await engine.evaluate_policies(
+                    policies=policies,
+                    subject=subject,
+                    charged_keys=charged_keys,
+                )
+            except StorageUnavailableError as exc:
+                request_id = _get_request_id(request)
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content=build_error_response(
+                        request_id=request_id,
+                        code="STORAGE_UNAVAILABLE",
+                        message=str(exc),
+                        details={"retry_after": exc.retry_after},
+                    ),
+                    headers={"Retry-After": str(exc.retry_after), "X-Request-ID": request_id},
+                )
 
         if not result.allowed:
             request_id = _get_request_id(request)

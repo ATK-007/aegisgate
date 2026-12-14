@@ -89,6 +89,10 @@ class UserRepository:
         stmt = select(User).where(User.email == email.strip().lower())
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
+    async def get_by_id(self, user_id: uuid.UUID) -> Optional[User]:
+        stmt = select(User).where(User.id == user_id)
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
     async def get_in_tenant(self, organization_id: uuid.UUID, user_id: uuid.UUID) -> Optional[User]:
         stmt = select(User).where(
             and_(User.id == user_id, User.organization_id == organization_id)

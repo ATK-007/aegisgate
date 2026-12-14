@@ -11,6 +11,8 @@ from typing import Optional
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.alerts.alert_manager import AlertManager
+from backend.alerts.notifier import AlertNotifier
 from backend.algorithms.base import AlgorithmType
 from backend.algorithms.engine import RateLimiterEngine
 from backend.config import Settings, get_settings
@@ -24,11 +26,28 @@ from backend.middleware.security import (
     RequestTimeoutMiddleware,
     SecurityHeadersMiddleware,
 )
+from backend.middleware.threat_detection import ThreatDetectionMiddleware
 from backend.monitoring.logging import configure_logging
+from backend.monitoring.metrics import APP_INFO as METRICS_APP_INFO
+from backend.monitoring.otel import configure_otel, shutdown_otel
 from backend.policies.models import PolicyRegistry, PolicyScope, RateLimitPolicy
+from backend.policies.policy_simulator import PolicySimulator
+from backend.policies.shadow_mode import ShadowModeWrapper
 from backend.repositories.demo_repository import DemoCatalogRepository, DemoUserRepository
+from backend.routes.adaptive import router as adaptive_router
+from backend.routes.api_keys import router as api_keys_router
+from backend.routes.audit import router as audit_router
+from backend.routes.auth import router as auth_router
 from backend.routes.demo import router as demo_router
+from backend.routes.events import publish_event
+from backend.routes.events import router as events_router
 from backend.routes.health import router as health_router
+from backend.routes.metrics import router as metrics_router
+from backend.routes.policy_approvals import router as policy_approvals_router
+from backend.routes.reports import router as reports_router
+from backend.routes.threats import router as threats_router
+from backend.security.adaptive_limiter import AdaptiveLimiter
+from backend.security.threat_detector import ThreatDetector
 from backend.storage.base import FailurePolicy, RateLimitStore
 from backend.storage.memory_store import MemoryRateLimitStore
 from backend.storage.redis_store import RedisRateLimitStore
@@ -42,9 +61,39 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup initialization and graceful shutdown."""
     settings: Settings = app.state.settings
     settings.validate_security_posture()
+
+    # Initialize Prometheus application info
+    METRICS_APP_INFO.info(
+        {"app_name": settings.app_name, "version": settings.app_version, "env": settings.env}
+    )
+
+    # Configure OpenTelemetry tracing
+    configure_otel()
+
+    # Initialize alert manager + notifier
+    webhook_allowlist = (
+        set(x.strip() for x in settings.alert_webhook_allowlist.split(",") if x.strip())
+        if settings.alert_webhook_allowlist
+        else set()
+    )
+    notifier = AlertNotifier(
+        webhook_allowlist=webhook_allowlist,
+        smtp_host=settings.smtp_host or None,
+        smtp_port=settings.smtp_port,
+        smtp_from=settings.smtp_from or None,
+    )
+    app.state.alert_notifier = notifier
+
+    # Initialize alert manager with the notifier
+    alert_manager = AlertManager(notifier=notifier)
+    app.state.alert_manager = alert_manager
+
+    # Wire event publisher callback on the dispatcher (WebSocket/SSE broadcast)
     dispatcher: Optional[AsyncEventDispatcher] = getattr(app.state, "event_dispatcher", None)
     if dispatcher is not None:
+        dispatcher._event_publisher = publish_event
         dispatcher.start()
+
     app.state.started_at = time.monotonic()
     app.state.is_ready = True
     logger.info(
@@ -57,6 +106,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.is_ready = False
         if dispatcher is not None:
             await dispatcher.stop()
+        # Shutdown notifier
+        try:
+            await notifier.close()
+        except Exception as exc:  # noqa: S110
+            logger.warning("Notifier shutdown failed: %s", exc)
+        # Shutdown OpenTelemetry
+        shutdown_otel()
         db_manager: Optional[DatabaseManager] = getattr(app.state, "db_manager", None)
         if db_manager is not None and getattr(app.state, "owns_db_manager", False):
             await db_manager.dispose()
@@ -156,6 +212,21 @@ def create_app(
     app.state.rate_limiter_engine = RateLimiterEngine(store=rate_limit_store)
     app.state.policy_registry = build_default_policy_registry(settings)
 
+    # Step 9: Adaptive rate limiting, shadow mode, and policy simulation
+    app.state.adaptive_limiter = AdaptiveLimiter()
+    app.state.shadow_wrapper = ShadowModeWrapper(
+        engine=app.state.rate_limiter_engine,
+        store=rate_limit_store,
+    )
+    app.state.policy_simulator = PolicySimulator(
+        engine=app.state.rate_limiter_engine,
+        store=rate_limit_store,
+        adaptive_limiter=app.state.adaptive_limiter,
+    )
+
+    # Threat detection components (Step 8)
+    app.state.threat_detector = ThreatDetector()
+
     db_manager: Optional[DatabaseManager] = custom_db_manager
     owns_db = False
     if db_manager is None and settings.database_url:
@@ -181,10 +252,12 @@ def create_app(
     register_exception_handlers(app)
 
     # Middleware execution order (outermost = added last):
-    # RequestContext -> SecurityHeaders -> CORS -> RateLimit -> RequestTimeout -> BodySizeLimit
+    # RequestContext -> SecurityHeaders -> CORS -> RateLimit ->
+    # ThreatDetection -> RequestTimeout -> BodySizeLimit
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(RequestTimeoutMiddleware, timeout_seconds=settings.request_timeout_seconds)
     app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(ThreatDetectionMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -197,6 +270,15 @@ def create_app(
 
     app.include_router(health_router)
     app.include_router(demo_router, prefix=settings.api_v1_prefix)
+    app.include_router(auth_router, prefix=settings.api_v1_prefix)
+    app.include_router(api_keys_router, prefix=settings.api_v1_prefix)
+    app.include_router(threats_router, prefix=settings.api_v1_prefix)
+    app.include_router(adaptive_router, prefix=settings.api_v1_prefix)
+    app.include_router(metrics_router)
+    app.include_router(events_router, prefix=settings.api_v1_prefix)
+    app.include_router(audit_router, prefix=settings.api_v1_prefix)
+    app.include_router(reports_router, prefix=settings.api_v1_prefix)
+    app.include_router(policy_approvals_router, prefix=settings.api_v1_prefix)
 
     return app
 
