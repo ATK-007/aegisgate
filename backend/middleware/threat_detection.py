@@ -51,22 +51,24 @@ class ThreatDetectionMiddleware(BaseHTTPMiddleware):
         db_manager = getattr(request.app.state, "db_manager", None)
         if db_manager is None:
             return None
-        async for session in get_db_session(request):
-            org_repo = OrganizationRepository(session)
-            client_repo = ClientProfileRepository(session)
-            org = await org_repo.get_by_slug("default-org")
-            if org is None:
-                org = await org_repo.create(
-                    name="AegisGate Default Organization",
-                    slug="default-org",
+        try:
+            async for session in get_db_session(request):
+                org_repo = OrganizationRepository(session)
+                client_repo = ClientProfileRepository(session)
+                org = await org_repo.get_by_slug("default-org")
+                if org is None:
+                    org = await org_repo.create(
+                        name="AegisGate Default Organization",
+                        slug="default-org",
+                    )
+                profile = await client_repo.get_or_create(
+                    organization_id=org.id,
+                    identifier_hash="system-default",
+                    identifier_type="system",
                 )
-            profile = await client_repo.get_or_create(
-                organization_id=org.id,
-                identifier_hash="system-default",
-                identifier_type="system",
-            )
-            return org.id, profile
-        return None
+                return org.id, profile
+        except Exception:
+            return None
 
     async def dispatch(
         self,
